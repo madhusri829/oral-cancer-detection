@@ -343,7 +343,7 @@ else:
 
     with right:
 
-        st.markdown('<div class="result-panel">', unsafe_allow_html=True)
+       
 
         st.subheader("Screening Result")
 
