@@ -1,3 +1,4 @@
+
 import os
 import streamlit as st
 import torch
@@ -357,7 +358,12 @@ else:
                     "class": predicted_class,
                     "confidence": confidence,
                     "probabilities": probabilities,
-                    "classes": class_names
+                    "classes": class_names,
+                    "referral": (
+                        "Referral (OPD/Suspected Cancer)"
+                        if predicted_class == "Cancer"
+                        else "Non Referral (Healthy/Benign)"
+                    )
                 }
 
             except Exception as e:
@@ -373,6 +379,17 @@ else:
             )
 
             st.caption("Predicted dataset category / class")
+
+            # ---------------- REFERRAL DECISION ----------------
+
+            st.subheader("Referral Decision")
+
+            if result["class"] == "Cancer":
+                st.error(result["referral"])
+            else:
+                st.success(result["referral"])
+
+            # ---------------- MODEL CONFIDENCE ----------------
 
             st.metric(
                 "Model confidence",
