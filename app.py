@@ -317,7 +317,7 @@ else:
 
     with left:
 
-        st.markdown('<div class="upload-panel">', unsafe_allow_html=True)
+        
 
         st.subheader("Upload Image")
 
