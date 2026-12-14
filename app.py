@@ -1,4 +1,3 @@
-
 import os
 import streamlit as st
 import torch
@@ -187,15 +186,12 @@ def load_model():
                 sorted(class_mapping.items(), key=lambda x: x[1])
             ]
             num_classes = len(class_names)
-
         else:
             weight = state_dict.get("classifier.1.weight")
-
             if weight is None:
                 raise ValueError("Cannot identify model output classes.")
 
             num_classes = weight.shape[0]
-
             class_names = (
                 ["Cancer", "Non-Cancer"]
                 if num_classes == 2
@@ -203,7 +199,6 @@ def load_model():
             )
 
         model = models.efficientnet_b0(weights=None)
-
         model.classifier[1] = nn.Linear(
             model.classifier[1].in_features,
             num_classes
@@ -266,7 +261,6 @@ with header2:
         unsafe_allow_html=True
     )
 
-
 # ---------------- LANDING PAGE ----------------
 
 if "screening_open" not in st.session_state:
@@ -286,14 +280,12 @@ if not st.session_state.screening_open:
     """, unsafe_allow_html=True)
 
     st.write("")
-
     left, right = st.columns([1, 3])
 
     with left:
         if st.button("START ORAL SCREENING →"):
             st.session_state.screening_open = True
             st.rerun()
-
 
 # ---------------- SCREENING PAGE ----------------
 
@@ -304,7 +296,6 @@ else:
         st.rerun()
 
     st.write("")
-
     st.markdown(
         '<div class="section-title">Oral Image Screening</div>',
         unsafe_allow_html=True
@@ -325,10 +316,7 @@ else:
 
     with left:
 
-        st.markdown(
-            '<div class="upload-panel">',
-            unsafe_allow_html=True
-        )
+        st.markdown('<div class="upload-panel">', unsafe_allow_html=True)
 
         st.subheader("Upload Image")
 
@@ -339,7 +327,6 @@ else:
 
         if uploaded_file:
             image = Image.open(uploaded_file).convert("RGB")
-
             st.image(
                 image,
                 caption="Uploaded oral image",
@@ -355,10 +342,7 @@ else:
 
     with right:
 
-        st.markdown(
-            '<div class="result-panel">',
-            unsafe_allow_html=True
-        )
+        st.markdown('<div class="result-panel">', unsafe_allow_html=True)
 
         st.subheader("Screening Result")
 
@@ -369,25 +353,15 @@ else:
                     image, model, class_names
                 )
 
-                # REFERRAL DECISION
-
-                if predicted_class == "Cancer":
-                    referral_decision = "Referral (OPD/Suspected Cancer)"
-                else:
-                    referral_decision = "Non Referral (Healthy/Benign)"
-
                 st.session_state.prediction = {
                     "class": predicted_class,
                     "confidence": confidence,
                     "probabilities": probabilities,
-                    "classes": class_names,
-                    "referral": referral_decision
+                    "classes": class_names
                 }
 
             except Exception as e:
                 st.error("Prediction failed: " + str(e))
-
-        # DISPLAY PREDICTION
 
         if "prediction" in st.session_state:
 
@@ -400,15 +374,6 @@ else:
 
             st.caption("Predicted dataset category / class")
 
-            # REFERRAL DISPLAY
-
-            st.subheader("Referral Decision")
-
-            if result["class"] == "Cancer":
-                st.error(result["referral"])
-            else:
-                st.success(result["referral"])
-
             st.metric(
                 "Model confidence",
                 f'{result["confidence"]:.2f}%'
@@ -416,87 +381,20 @@ else:
 
             st.divider()
 
-            # CLASS PROBABILITY BREAKDOWN
-
             st.subheader("Class Probability Breakdown")
 
             for name, probability in zip(
                 result["classes"], result["probabilities"]
             ):
-                st.write(
-                    f"**{name}** — {probability * 100:.2f}%"
-                )
-
+                st.write(f"**{name}** — {probability * 100:.2f}%")
                 st.progress(float(probability))
 
-            st.divider()
-
-            # PROBABILITY ANALYSIS
-
-            st.subheader("Probability Analysis")
-
-            cancer_probability = 0.0
-            non_cancer_probability = 0.0
-
-            for name, probability in zip(
-                result["classes"], result["probabilities"]
-            ):
-
-                if name == "Cancer":
-                    cancer_probability = probability * 100
-
-                elif name == "Non-Cancer":
-                    non_cancer_probability = probability * 100
-
-            # CANCER ANALYSIS
-
-            st.markdown("### Cancer Analysis")
-
-            st.metric(
-                "Cancer Probability",
-                f"{cancer_probability:.2f}%"
-            )
-
-            st.progress(float(cancer_probability / 100))
-
-            if cancer_probability >= 50:
-                st.warning(
-                    "The model score favors the Cancer class."
-                )
-            else:
-                st.info(
-                    "The model score does not favor the Cancer class."
-                )
-
-            st.divider()
-
-            # NON-CANCER ANALYSIS
-
-            st.markdown("### Non-Cancer Analysis")
-
-            st.metric(
-                "Non-Cancer Probability",
-                f"{non_cancer_probability:.2f}%"
-            )
-
-            st.progress(float(non_cancer_probability / 100))
-
-            if non_cancer_probability >= 50:
-                st.success(
-                    "The model score favors the Non-Cancer class."
-                )
-            else:
-                st.info(
-                    "The model score does not favor the Non-Cancer class."
-                )
-
-            st.caption(
-                "Probability values are model-generated softmax scores, "
-                "not clinically validated probabilities."
+            st.info(
+                "This result is generated by the trained image "
+                "classification model. It is not a medical diagnosis."
             )
 
         else:
-
             st.markdown(
                 '<p class="small-muted">Your prediction will appear '
                 'here after uploading an image and selecting Predict.</p>',
@@ -506,7 +404,6 @@ else:
         st.markdown('</div>', unsafe_allow_html=True)
 
     st.write("")
-
     st.caption(
         "Research prototype only. Results must not be used to diagnose, "
         "exclude, or treat oral disease. Consult a qualified dental "
