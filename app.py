@@ -1,3 +1,4 @@
+
 import os
 import streamlit as st
 import torch
@@ -158,13 +159,14 @@ hr {
 </style>
 """, unsafe_allow_html=True)
 
+
 # ---------------- MODEL LOADING ----------------
 
 @st.cache_resource
 def load_model():
 
     if not os.path.exists(MODEL_PATH):
-        return None, None, "Model file not found."
+        return None, None, "Model file not found: " + MODEL_PATH
 
     try:
         checkpoint = torch.load(
@@ -186,19 +188,38 @@ def load_model():
                 sorted(class_mapping.items(), key=lambda x: x[1])
             ]
             num_classes = len(class_names)
+
         else:
             weight = state_dict.get("classifier.1.weight")
+
             if weight is None:
-                raise ValueError("Cannot identify model output classes.")
+                raise ValueError(
+                    "Cannot identify model output classes."
+                )
 
             num_classes = weight.shape[0]
+
             class_names = (
                 ["Cancer", "Non-Cancer"]
                 if num_classes == 2
                 else [f"Class {i}" for i in range(num_classes)]
             )
 
+        if num_classes != 2:
+            raise ValueError(
+                "This application expects a binary Cancer / "
+                "Non-Cancer checkpoint."
+            )
+
+        normalized_names = [name.strip().lower() for name in class_names]
+
+        if set(normalized_names) != {"cancer", "non-cancer"}:
+            raise ValueError(
+                "Unexpected class mapping. Expected Cancer and Non-Cancer."
+            )
+
         model = models.efficientnet_b0(weights=None)
+
         model.classifier[1] = nn.Linear(
             model.classifier[1].in_features,
             num_classes
@@ -229,18 +250,22 @@ transform = transforms.Compose([
 def predict_image(image, model, class_names):
 
     image = image.convert("RGB")
+
     tensor = transform(image).unsqueeze(0).to(DEVICE)
 
     with torch.no_grad():
         output = model(tensor)
         probabilities = torch.softmax(output, dim=1)[0]
 
-    confidence, predicted_index = torch.max(probabilities, dim=0)
+    confidence, predicted_index = torch.max(
+        probabilities, dim=0
+    )
+
+    predicted_class = class_names[predicted_index.item()]
 
     return (
-        class_names[predicted_index.item()],
-        confidence.item() * 100,
-        probabilities.cpu().tolist()
+        predicted_class,
+        confidence.item() * 100
     )
 
 
@@ -261,10 +286,17 @@ with header2:
         unsafe_allow_html=True
     )
 
-# ---------------- LANDING PAGE ----------------
+
+# ---------------- SESSION STATE ----------------
 
 if "screening_open" not in st.session_state:
     st.session_state.screening_open = False
+
+if "prediction" not in st.session_state:
+    st.session_state.prediction = None
+
+
+# ---------------- LANDING PAGE ----------------
 
 if not st.session_state.screening_open:
 
@@ -280,12 +312,15 @@ if not st.session_state.screening_open:
     """, unsafe_allow_html=True)
 
     st.write("")
+
     left, right = st.columns([1, 3])
 
     with left:
         if st.button("START ORAL SCREENING →"):
             st.session_state.screening_open = True
+            st.session_state.prediction = None
             st.rerun()
+
 
 # ---------------- SCREENING PAGE ----------------
 
@@ -293,9 +328,11 @@ else:
 
     if st.button("← Back to Home"):
         st.session_state.screening_open = False
+        st.session_state.prediction = None
         st.rerun()
 
     st.write("")
+
     st.markdown(
         '<div class="section-title">Oral Image Screening</div>',
         unsafe_allow_html=True
@@ -314,98 +351,156 @@ else:
 
     left, right = st.columns([1, 1], gap="large")
 
+    # ---------------- UPLOAD SECTION ----------------
+
     with left:
 
-        st.markdown('<div class="upload-panel">', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="upload-panel">',
+            unsafe_allow_html=True
+        )
 
         st.subheader("Upload Image")
 
         uploaded_file = st.file_uploader(
             "Choose an oral image",
-            type=["jpg", "jpeg", "png"]
+            type=["jpg", "jpeg", "png"],
+            key="oral_image"
         )
 
-        if uploaded_file:
-            image = Image.open(uploaded_file).convert("RGB")
-            st.image(
-                image,
-                caption="Uploaded oral image",
-                use_container_width=True
-            )
+        image = None
+
+        if uploaded_file is not None:
+            try:
+                image = Image.open(uploaded_file).convert("RGB")
+
+                st.image(
+                    image,
+                    caption="Uploaded oral image",
+                    use_container_width=True
+                )
+
+            except Exception:
+                st.error("Unable to read this image.")
 
         st.markdown('</div>', unsafe_allow_html=True)
 
         predict_button = st.button(
             "PREDICT RESULT",
-            disabled=(uploaded_file is None or model is None)
+            disabled=(image is None or model is None)
         )
 
-    with right:
-
-        st.markdown('<div class="result-panel">', unsafe_allow_html=True)
-
-        st.subheader("Screening Result")
-
-        if predict_button and uploaded_file and model:
+        if predict_button and image is not None and model is not None:
 
             try:
-                predicted_class, confidence, probabilities = predict_image(
-                    image, model, class_names
+                predicted_class, confidence = predict_image(
+                    image,
+                    model,
+                    class_names
                 )
 
                 st.session_state.prediction = {
                     "class": predicted_class,
-                    "confidence": confidence,
-                    "probabilities": probabilities,
-                    "classes": class_names
+                    "confidence": confidence
                 }
 
             except Exception as e:
+                st.session_state.prediction = None
                 st.error("Prediction failed: " + str(e))
 
-        if "prediction" in st.session_state:
+    # ---------------- RESULT SECTION ----------------
+
+    with right:
+
+        st.markdown(
+            '<div class="result-panel">',
+            unsafe_allow_html=True
+        )
+
+        st.subheader("Screening Result")
+
+        if st.session_state.prediction is not None:
 
             result = st.session_state.prediction
 
-            st.markdown(
-                f'<div class="disease-name">{result["class"]}</div>',
-                unsafe_allow_html=True
-            )
+            predicted_class = result["class"].strip().lower()
 
-            st.caption("Predicted dataset category / class")
+            if predicted_class == "cancer":
 
-            st.metric(
-                "Model confidence",
-                f'{result["confidence"]:.2f}%'
-            )
+                disease = "Cancer"
+                referral = "Refer"
 
-            st.divider()
+            elif predicted_class == "non-cancer":
 
-            st.subheader("Class Probability Breakdown")
+                disease = "Non-Cancer"
+                referral = "Non-Refer"
 
-            for name, probability in zip(
-                result["classes"], result["probabilities"]
-            ):
-                st.write(f"**{name}** — {probability * 100:.2f}%")
-                st.progress(float(probability))
+            else:
+                disease = None
+                referral = None
+                st.error("Unexpected model class: " + result["class"])
 
-            st.info(
-                "This result is generated by the trained image "
-                "classification model. It is not a medical diagnosis."
-            )
+            if disease is not None:
+
+                st.markdown("### Disease Prediction")
+
+                if disease == "Cancer":
+                    st.error("CANCER")
+                else:
+                    st.success("NON-CANCER")
+
+                st.metric(
+                    "Model Confidence",
+                    f'{result["confidence"]:.2f}%'
+                )
+
+                st.divider()
+
+                st.markdown("### Referral Decision")
+
+                if referral == "Refer":
+
+                    st.error("REFER")
+
+                    st.write(
+                        "Further evaluation by a qualified dental "
+                        "professional is recommended."
+                    )
+
+                else:
+
+                    st.success("NON-REFER")
+
+                    st.write(
+                        "No referral was triggered by this model's "
+                        "binary classification."
+                    )
+
+                st.info(
+                    "This is a research screening result, not a medical "
+                    "diagnosis. The binary model cannot detect OPMD. "
+                    "A Non-Cancer result does not rule out oral disease. "
+                    "Clinical evaluation is important."
+                )
 
         else:
+
             st.markdown(
-                '<p class="small-muted">Your prediction will appear '
-                'here after uploading an image and selecting Predict.</p>',
+                '<p class="small-muted">Your disease prediction and '
+                'referral decision will appear here after uploading '
+                'an image and selecting Predict.</p>',
                 unsafe_allow_html=True
             )
 
         st.markdown('</div>', unsafe_allow_html=True)
 
-    st.write("")
-    st.caption(
-        "Research prototype only. Results must not be used to diagnose, "
-        "exclude, or treat oral disease. Consult a qualified dental "
-        "professional for clinical evaluation."
-    )
+
+# ---------------- DISCLAIMER ----------------
+
+st.write("")
+
+st.caption(
+    "Research prototype only. Results must not be used to diagnose, "
+    "exclude, or treat oral disease. Consult a qualified dental "
+    "professional for clinical evaluation."
+)
