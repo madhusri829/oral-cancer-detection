@@ -1,3 +1,4 @@
+
 import os
 import streamlit as st
 import torch
@@ -261,6 +262,7 @@ with header2:
         unsafe_allow_html=True
     )
 
+
 # ---------------- LANDING PAGE ----------------
 
 if "screening_open" not in st.session_state:
@@ -286,6 +288,7 @@ if not st.session_state.screening_open:
         if st.button("START ORAL SCREENING →"):
             st.session_state.screening_open = True
             st.rerun()
+
 
 # ---------------- SCREENING PAGE ----------------
 
@@ -353,11 +356,19 @@ else:
                     image, model, class_names
                 )
 
+                # ---------------- REFERRAL DECISION ----------------
+
+                if predicted_class == "Cancer":
+                    referral_decision = "Referral (OPD/Suspected Cancer)"
+                else:
+                    referral_decision = "Non Referral (Healthy/Benign)"
+
                 st.session_state.prediction = {
                     "class": predicted_class,
                     "confidence": confidence,
                     "probabilities": probabilities,
-                    "classes": class_names
+                    "classes": class_names,
+                    "referral": referral_decision
                 }
 
             except Exception as e:
@@ -373,6 +384,15 @@ else:
             )
 
             st.caption("Predicted dataset category / class")
+
+            # ---------------- REFERRAL DISPLAY ----------------
+
+            st.subheader("Referral Decision")
+
+            if result["class"] == "Cancer":
+                st.error(result["referral"])
+            else:
+                st.success(result["referral"])
 
             st.metric(
                 "Model confidence",
