@@ -378,7 +378,7 @@ else:
                 unsafe_allow_html=True
             )
 
-            st.caption("Predicted dataset category / class")
+         
 
             # ---------------- REFERRAL DECISION ----------------
 
