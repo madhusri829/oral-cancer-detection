@@ -1,22 +1,9 @@
-
 import os
 import streamlit as st
 import torch
 import torch.nn as nn
-import numpy as np
-
 from torchvision import models, transforms
 from PIL import Image
-
-# Grad-CAM imports
-try:
-    from pytorch_grad_cam import GradCAM
-    from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
-    from pytorch_grad_cam.utils.image import show_cam_on_image
-    GRADCAM_AVAILABLE = True
-except ImportError:
-    GRADCAM_AVAILABLE = False
-
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -28,22 +15,16 @@ st.set_page_config(
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
 MODEL_PATH = os.path.join(
-    BASE_DIR,
-    "EfficientNet_B0_Oral_Cancer.pth"
+    BASE_DIR, "EfficientNet_B0_Oral_Cancer.pth"
 )
 
-DEVICE = torch.device(
-    "cuda" if torch.cuda.is_available() else "cpu"
-)
-
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # ---------------- DESIGN ----------------
 
 st.markdown("""
 <style>
-
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
 
 html, body, [class*="css"] {
@@ -174,10 +155,8 @@ hr {
         min-height: 340px;
     }
 }
-
 </style>
 """, unsafe_allow_html=True)
-
 
 # ---------------- MODEL LOADING ----------------
 
@@ -188,167 +167,81 @@ def load_model():
         return None, None, "Model file not found."
 
     try:
-
         checkpoint = torch.load(
             MODEL_PATH,
             map_location=DEVICE,
             weights_only=True
         )
 
-        # Support both checkpoint formats
-        if (
-            isinstance(checkpoint, dict)
-            and "model_state_dict" in checkpoint
-        ):
+        if "model_state_dict" in checkpoint:
             state_dict = checkpoint["model_state_dict"]
-
-            class_names = checkpoint.get("class_names")
-
-            if class_names is None:
-
-                class_mapping = checkpoint.get("class_mapping")
-
-                if class_mapping:
-                    class_names = [
-                        name for name, index in
-                        sorted(
-                            class_mapping.items(),
-                            key=lambda x: x[1]
-                        )
-                    ]
-
+            class_mapping = checkpoint.get("class_mapping")
         else:
             state_dict = checkpoint
-            class_names = None
+            class_mapping = None
 
-        # Detect number of output classes
-        weight = state_dict.get("classifier.1.weight")
+        if class_mapping:
+            class_names = [
+                name for name, index in
+                sorted(class_mapping.items(), key=lambda x: x[1])
+            ]
+            num_classes = len(class_names)
+        else:
+            weight = state_dict.get("classifier.1.weight")
+            if weight is None:
+                raise ValueError("Cannot identify model output classes.")
 
-        if weight is None:
-            raise ValueError(
-                "EfficientNet classifier weights not found."
+            num_classes = weight.shape[0]
+            class_names = (
+                ["Cancer", "Non-Cancer"]
+                if num_classes == 2
+                else [f"Class {i}" for i in range(num_classes)]
             )
 
-        num_classes = weight.shape[0]
-
-        if class_names is None:
-
-            if num_classes == 2:
-                class_names = ["Cancer", "Non-Cancer"]
-            else:
-                class_names = [
-                    f"Class {i}" for i in range(num_classes)
-                ]
-
-        if len(class_names) != num_classes:
-            raise ValueError(
-                "Number of class names does not match model outputs."
-            )
-
-        # Create EfficientNet-B0
         model = models.efficientnet_b0(weights=None)
-
         model.classifier[1] = nn.Linear(
             model.classifier[1].in_features,
             num_classes
         )
 
         model.load_state_dict(state_dict)
-
         model.to(DEVICE)
         model.eval()
 
         return model, class_names, None
 
     except Exception as e:
-
         return None, None, str(e)
 
 
 # ---------------- IMAGE PROCESSING ----------------
 
 transform = transforms.Compose([
-
     transforms.Resize((224, 224)),
-
     transforms.ToTensor(),
-
     transforms.Normalize(
         mean=[0.485, 0.456, 0.406],
         std=[0.229, 0.224, 0.225]
     )
-
 ])
 
-
-# ---------------- PREDICTION FUNCTION ----------------
 
 def predict_image(image, model, class_names):
 
     image = image.convert("RGB")
-
     tensor = transform(image).unsqueeze(0).to(DEVICE)
 
     with torch.no_grad():
-
         output = model(tensor)
-
         probabilities = torch.softmax(output, dim=1)[0]
 
-    confidence, predicted_index = torch.max(
-        probabilities,
-        dim=0
-    )
+    confidence, predicted_index = torch.max(probabilities, dim=0)
 
     return (
         class_names[predicted_index.item()],
         confidence.item() * 100,
-        probabilities.cpu().tolist(),
-        predicted_index.item(),
-        tensor
+        probabilities.cpu().tolist()
     )
-
-
-# ---------------- GRAD-CAM FUNCTION ----------------
-
-def generate_gradcam(model, image, predicted_index):
-
-    if not GRADCAM_AVAILABLE:
-        raise ImportError(
-            "Grad-CAM is not installed. Run pip install grad-cam."
-        )
-
-    target_layers = [model.features[-1]]
-
-    cam = GradCAM(
-        model=model,
-        target_layers=target_layers
-    )
-
-    tensor = transform(image).unsqueeze(0).to(DEVICE)
-
-    targets = [
-        ClassifierOutputTarget(predicted_index)
-    ]
-
-    grayscale_cam = cam(
-        input_tensor=tensor,
-        targets=targets
-    )[0]
-
-    rgb_image = np.array(
-        image.convert("RGB").resize((224, 224))
-    ).astype(np.float32) / 255.0
-
-    visualization = show_cam_on_image(
-        rgb_image,
-        grayscale_cam,
-        use_rgb=True
-    )
-
-    cam.activations_and_grads.release()
-
-    return visualization
 
 
 # ---------------- HEADER ----------------
@@ -356,73 +249,53 @@ def generate_gradcam(model, image, predicted_index):
 header1, header2 = st.columns([3, 1])
 
 with header1:
-
     st.markdown(
         '<div class="brand">Oral<span>Care.</span></div>',
         unsafe_allow_html=True
     )
 
 with header2:
-
     st.markdown(
         '<p style="text-align:right;color:#55716e;">'
         'ORAL SCREENING PLATFORM</p>',
         unsafe_allow_html=True
     )
 
-
 # ---------------- LANDING PAGE ----------------
 
 if "screening_open" not in st.session_state:
-
     st.session_state.screening_open = False
-
 
 if not st.session_state.screening_open:
 
     st.markdown("""
     <div class="hero">
-
         <h1>Better awareness.<br>Healthier smiles.</h1>
-
         <p>
         An image-based oral screening research platform
         designed to help review oral images and display
         model-generated classification results.
         </p>
-
     </div>
     """, unsafe_allow_html=True)
 
     st.write("")
-
     left, right = st.columns([1, 3])
 
     with left:
-
         if st.button("START ORAL SCREENING →"):
-
             st.session_state.screening_open = True
-
-            st.session_state.pop("prediction", None)
-
             st.rerun()
-
 
 # ---------------- SCREENING PAGE ----------------
 
 else:
 
     if st.button("← Back to Home"):
-
         st.session_state.screening_open = False
-
-        st.session_state.pop("prediction", None)
-
         st.rerun()
 
     st.write("")
-
     st.markdown(
         '<div class="section-title">Oral Image Screening</div>',
         unsafe_allow_html=True
@@ -437,78 +310,57 @@ else:
     model, class_names, model_error = load_model()
 
     if model_error:
-
         st.error("Model could not be loaded: " + model_error)
 
     left, right = st.columns([1, 1], gap="large")
 
-    # ---------------- UPLOAD SECTION ----------------
-
     with left:
+
+        st.markdown('<div class="upload-panel">', unsafe_allow_html=True)
 
         st.subheader("Upload Image")
 
         uploaded_file = st.file_uploader(
             "Choose an oral image",
-            type=["jpg", "jpeg", "png"],
-            key="oral_image_upload"
+            type=["jpg", "jpeg", "png"]
         )
 
-        image = None
-
         if uploaded_file:
-
             image = Image.open(uploaded_file).convert("RGB")
-
             st.image(
                 image,
                 caption="Uploaded oral image",
                 use_container_width=True
             )
 
-        if uploaded_file is None:
-
-            st.session_state.pop("prediction", None)
+        st.markdown('</div>', unsafe_allow_html=True)
 
         predict_button = st.button(
             "PREDICT RESULT",
-            disabled=(
-                uploaded_file is None or model is None
-            )
+            disabled=(uploaded_file is None or model is None)
         )
 
-    # ---------------- RESULT SECTION ----------------
-
     with right:
+
+        st.markdown('<div class="result-panel">', unsafe_allow_html=True)
 
         st.subheader("Screening Result")
 
         if predict_button and uploaded_file and model:
 
             try:
-
-                predicted_class, confidence, probabilities, predicted_index, _ = predict_image(
-                    image,
-                    model,
-                    class_names
+                predicted_class, confidence, probabilities = predict_image(
+                    image, model, class_names
                 )
 
                 st.session_state.prediction = {
-
                     "class": predicted_class,
-
                     "confidence": confidence,
-
                     "probabilities": probabilities,
-
-                    "classes": class_names,
-
-                    "predicted_index": predicted_index
-
+                    "classes": class_names
                 }
 
             except Exception as e:
-
                 st.error("Prediction failed: " + str(e))
 
         if "prediction" in st.session_state:
@@ -520,95 +372,38 @@ else:
                 unsafe_allow_html=True
             )
 
-            # ---------------- REFERRAL INFORMATION ----------------
-
-            st.subheader("Screening Guidance")
-
-            if result["class"] == "Cancer":
-
-                st.error(
-                    "Cancer class predicted. Please seek "
-                    "professional dental or medical evaluation."
-                )
-
-            else:
-
-                st.info(
-                    "Non-Cancer class predicted. This result does "
-                    "not rule out oral disease. Seek professional "
-                    "evaluation if you have concerns."
-                )
-
-            # ---------------- MODEL CONFIDENCE ----------------
+            st.caption("Predicted dataset category / class")
 
             st.metric(
-                "Model prediction confidence",
+                "Model confidence",
                 f'{result["confidence"]:.2f}%'
             )
 
             st.divider()
 
-            # ---------------- CLASS PROBABILITY ----------------
-
             st.subheader("Class Probability Breakdown")
 
             for name, probability in zip(
-                result["classes"],
-                result["probabilities"]
+                result["classes"], result["probabilities"]
             ):
-
-                st.write(
-                    f"**{name}** — {probability * 100:.2f}%"
-                )
-
+                st.write(f"**{name}** — {probability * 100:.2f}%")
                 st.progress(float(probability))
 
-            st.divider()
-
-            # ---------------- GRAD-CAM ----------------
-
-            st.subheader("AI Explainability - Grad-CAM")
-
-            if st.button("GENERATE HEATMAP"):
-
-                try:
-
-                    with st.spinner(
-                        "Generating Grad-CAM visualization..."
-                    ):
-
-                        visualization = generate_gradcam(
-                            model,
-                            image,
-                            result["predicted_index"]
-                        )
-
-                        st.session_state.gradcam_image = visualization
-
-                except Exception as e:
-
-                    st.error(
-                        "Grad-CAM generation failed: " + str(e)
-                    )
-
-            if "gradcam_image" in st.session_state:
-
-                st.image(
-                    st.session_state.gradcam_image,
-                    caption="Grad-CAM: Regions influencing the model prediction",
-                    use_container_width=True
-                )
+            st.info(
+                "This result is generated by the trained image "
+                "classification model. It is not a medical diagnosis."
+            )
 
         else:
-
             st.markdown(
                 '<p class="small-muted">Your prediction will appear '
                 'here after uploading an image and selecting Predict.</p>',
                 unsafe_allow_html=True
             )
 
-    st.write("")
+        st.markdown('</div>', unsafe_allow_html=True)
 
+    st.write("")
     st.caption(
         "Research prototype only. Results must not be used to diagnose, "
         "exclude, or treat oral disease. Consult a qualified dental "
