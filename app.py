@@ -16,27 +16,11 @@ st.set_page_config(
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-# Existing Cancer / Non-Cancer model
 MODEL_PATH = os.path.join(
     BASE_DIR, "EfficientNet_B0_Oral_Cancer.pth"
 )
 
-# New Intraoral Disease model
-INTRAORAL_MODEL_PATH = os.path.join(
-    BASE_DIR, "EfficientNet_B0_Intraoral_Disease.pth"
-)
-
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-INTRAORAL_CLASSES = [
-    "Calculus",
-    "Caries",
-    "Gingivitis",
-    "Hypodontia",
-    "Mouth Ulcer",
-    "Tooth Discoloration"
-]
 
 # ---------------- DESIGN ----------------
 
@@ -175,6 +159,61 @@ hr {
 </style>
 """, unsafe_allow_html=True)
 
+# ---------------- MODEL LOADING ----------------
+
+@st.cache_resource
+def load_model():
+
+    if not os.path.exists(MODEL_PATH):
+        return None, None, "Model file not found."
+
+    try:
+        checkpoint = torch.load(
+            MODEL_PATH,
+            map_location=DEVICE,
+            weights_only=True
+        )
+
+        if "model_state_dict" in checkpoint:
+            state_dict = checkpoint["model_state_dict"]
+            class_mapping = checkpoint.get("class_mapping")
+        else:
+            state_dict = checkpoint
+            class_mapping = None
+
+        if class_mapping:
+            class_names = [
+                name for name, index in
+                sorted(class_mapping.items(), key=lambda x: x[1])
+            ]
+            num_classes = len(class_names)
+        else:
+            weight = state_dict.get("classifier.1.weight")
+            if weight is None:
+                raise ValueError("Cannot identify model output classes.")
+
+            num_classes = weight.shape[0]
+            class_names = (
+                ["Cancer", "Non-Cancer"]
+                if num_classes == 2
+                else [f"Class {i}" for i in range(num_classes)]
+            )
+
+        model = models.efficientnet_b0(weights=None)
+        model.classifier[1] = nn.Linear(
+            model.classifier[1].in_features,
+            num_classes
+        )
+
+        model.load_state_dict(state_dict)
+        model.to(DEVICE)
+        model.eval()
+
+        return model, class_names, None
+
+    except Exception as e:
+        return None, None, str(e)
+
 
 # ---------------- IMAGE PROCESSING ----------------
 
@@ -206,121 +245,6 @@ def predict_image(image, model, class_names):
     )
 
 
-# ---------------- EXISTING CANCER MODEL LOADING ----------------
-
-@st.cache_resource
-def load_model():
-
-    if not os.path.exists(MODEL_PATH):
-        return None, None, "Model file not found."
-
-    try:
-        checkpoint = torch.load(
-            MODEL_PATH,
-            map_location=DEVICE,
-            weights_only=True
-        )
-
-        if "model_state_dict" in checkpoint:
-            state_dict = checkpoint["model_state_dict"]
-            class_mapping = checkpoint.get("class_mapping")
-        else:
-            state_dict = checkpoint
-            class_mapping = None
-
-        if class_mapping:
-            class_names = [
-                name for name, index in
-                sorted(class_mapping.items(), key=lambda x: x[1])
-            ]
-            num_classes = len(class_names)
-
-        else:
-            weight = state_dict.get("classifier.1.weight")
-
-            if weight is None:
-                raise ValueError(
-                    "Cannot identify model output classes."
-                )
-
-            num_classes = weight.shape[0]
-
-            class_names = (
-                ["Cancer", "Non-Cancer"]
-                if num_classes == 2
-                else [f"Class {i}" for i in range(num_classes)]
-            )
-
-        model = models.efficientnet_b0(weights=None)
-
-        model.classifier[1] = nn.Linear(
-            model.classifier[1].in_features,
-            num_classes
-        )
-
-        model.load_state_dict(state_dict)
-        model.to(DEVICE)
-        model.eval()
-
-        return model, class_names, None
-
-    except Exception as e:
-        return None, None, str(e)
-
-
-# ---------------- NEW INTRAORAL MODEL LOADING ----------------
-
-@st.cache_resource
-def load_intraoral_model():
-
-    if not os.path.exists(INTRAORAL_MODEL_PATH):
-        return None, None, "Intraoral model file not found."
-
-    try:
-        checkpoint = torch.load(
-            INTRAORAL_MODEL_PATH,
-            map_location=DEVICE,
-            weights_only=True
-        )
-
-        if "model_state_dict" in checkpoint:
-            state_dict = checkpoint["model_state_dict"]
-            class_mapping = checkpoint.get("class_mapping")
-        else:
-            state_dict = checkpoint
-            class_mapping = None
-
-        if class_mapping:
-            class_names = [
-                name for name, index in
-                sorted(class_mapping.items(), key=lambda x: x[1])
-            ]
-        else:
-            class_names = INTRAORAL_CLASSES
-
-        if class_names != INTRAORAL_CLASSES:
-            raise ValueError(
-                "Intraoral checkpoint class order does not match "
-                "the configured six classes."
-            )
-
-        model = models.efficientnet_b0(weights=None)
-
-        model.classifier[1] = nn.Linear(
-            model.classifier[1].in_features,
-            6
-        )
-
-        model.load_state_dict(state_dict)
-        model.to(DEVICE)
-        model.eval()
-
-        return model, class_names, None
-
-    except Exception as e:
-        return None, None, str(e)
-
-
 # ---------------- HEADER ----------------
 
 header1, header2 = st.columns([3, 1])
@@ -339,21 +263,12 @@ with header2:
     )
 
 
-# ---------------- SESSION STATE ----------------
-
-if "page" not in st.session_state:
-    st.session_state.page = "home"
-
-if "prediction" not in st.session_state:
-    st.session_state.prediction = None
-
-if "intraoral_prediction" not in st.session_state:
-    st.session_state.intraoral_prediction = None
-
-
 # ---------------- LANDING PAGE ----------------
 
-if st.session_state.page == "home":
+if "screening_open" not in st.session_state:
+    st.session_state.screening_open = False
+
+if not st.session_state.screening_open:
 
     st.markdown("""
     <div class="hero">
@@ -367,22 +282,20 @@ if st.session_state.page == "home":
     """, unsafe_allow_html=True)
 
     st.write("")
-
     left, right = st.columns([1, 3])
 
     with left:
         if st.button("START ORAL SCREENING →"):
-            st.session_state.page = "screening"
+            st.session_state.screening_open = True
             st.rerun()
 
 
-# ---------------- CANCER / NON-CANCER SCREENING ----------------
+# ---------------- SCREENING PAGE ----------------
 
-elif st.session_state.page == "screening":
+else:
 
     if st.button("← Back to Home"):
-        st.session_state.page = "home"
-        st.session_state.prediction = None
+        st.session_state.screening_open = False
         st.rerun()
 
     st.write("")
@@ -407,20 +320,12 @@ elif st.session_state.page == "screening":
 
     with left:
 
-        st.markdown(
-            '<div class="upload-panel">',
-            unsafe_allow_html=True
-        )
-
         st.subheader("Upload Image")
 
         uploaded_file = st.file_uploader(
             "Choose an oral image",
-            type=["jpg", "jpeg", "png"],
-            key="cancer_upload"
+            type=["jpg", "jpeg", "png"]
         )
-
-        image = None
 
         if uploaded_file:
             image = Image.open(uploaded_file).convert("RGB")
@@ -431,49 +336,40 @@ elif st.session_state.page == "screening":
                 use_container_width=True
             )
 
-        st.markdown('</div>', unsafe_allow_html=True)
-
         predict_button = st.button(
             "PREDICT RESULT",
-            disabled=(uploaded_file is None or model is None),
-            key="cancer_predict"
+            disabled=(uploaded_file is None or model is None)
         )
 
     with right:
 
-        st.markdown(
-            '<div class="result-panel">',
-            unsafe_allow_html=True
-        )
+        st.markdown('<div class="result-panel">', unsafe_allow_html=True)
 
         st.subheader("Screening Result")
 
-        if predict_button and image is not None and model is not None:
+        if predict_button and uploaded_file and model:
 
             try:
-                predicted_class, confidence, probabilities = (
-                    predict_image(image, model, class_names)
+                predicted_class, confidence, probabilities = predict_image(
+                    image, model, class_names
                 )
-
-                if predicted_class not in ["Cancer", "Non-Cancer"]:
-                    raise ValueError(
-                        "The existing model must have Cancer and "
-                        "Non-Cancer as its two classes."
-                    )
 
                 st.session_state.prediction = {
                     "class": predicted_class,
                     "confidence": confidence,
                     "probabilities": probabilities,
-                    "classes": class_names
+                    "classes": class_names,
+                    "referral": (
+                        "Referral (OPD/Suspected Cancer)"
+                        if predicted_class == "Cancer"
+                        else "Non Referral (Healthy/Benign)"
+                    )
                 }
-
-                st.session_state.intraoral_prediction = None
 
             except Exception as e:
                 st.error("Prediction failed: " + str(e))
 
-        if st.session_state.prediction is not None:
+        if "prediction" in st.session_state:
 
             result = st.session_state.prediction
 
@@ -482,45 +378,14 @@ elif st.session_state.page == "screening":
                 unsafe_allow_html=True
             )
 
-            st.caption("Predicted dataset category / class")
-
             # ---------------- REFERRAL DECISION ----------------
 
             st.subheader("Referral Decision")
 
             if result["class"] == "Cancer":
-
-                st.error("Referral")
-
-                st.write(
-                    "Cancer category predicted. Consultation with "
-                    "a qualified dental or medical professional "
-                    "is recommended."
-                )
-
+                st.error(result["referral"])
             else:
-
-                st.success("Non-Referral (Cancer-based model flag)")
-
-                st.write(
-                    "The model did not predict the Cancer category. "
-                    "This does not establish that the mouth is healthy "
-                    "or that dental care is unnecessary."
-                )
-
-                st.divider()
-
-                st.subheader("Additional Oral Disease Screening")
-
-                st.write(
-                    "Continue with the separate six-class "
-                    "Intraoral Disease Classification model."
-                )
-
-                if st.button("OPEN INTRAORAL DISEASE MENU →"):
-                    st.session_state.page = "intraoral"
-                    st.session_state.intraoral_prediction = None
-                    st.rerun()
+                st.success(result["referral"])
 
             # ---------------- MODEL CONFIDENCE ----------------
 
@@ -531,19 +396,17 @@ elif st.session_state.page == "screening":
 
             st.divider()
 
-            st.subheader("Class Probability Breakdown")
+            # ---------------- PREDICTION RESULTS ----------------
+
+            st.subheader("Prediction Results")
 
             for name, probability in zip(
-                result["classes"],
-                result["probabilities"]
+                result["classes"], result["probabilities"]
             ):
-                st.write(
-                    f"**{name}** — {probability * 100:.2f}%"
-                )
+                st.write(f"**{name}** — {probability * 100:.2f}%")
                 st.progress(float(probability))
 
         else:
-
             st.markdown(
                 '<p class="small-muted">Your prediction will appear '
                 'here after uploading an image and selecting Predict.</p>',
@@ -558,172 +421,4 @@ elif st.session_state.page == "screening":
         "Research prototype only. Results must not be used to diagnose, "
         "exclude, or treat oral disease. Consult a qualified dental "
         "professional for clinical evaluation."
-    )
-
-
-# ---------------- INTRAORAL DISEASE MENU ----------------
-
-elif st.session_state.page == "intraoral":
-
-    if st.button("← Back to Cancer Screening"):
-        st.session_state.page = "screening"
-        st.session_state.intraoral_prediction = None
-        st.rerun()
-
-    st.write("")
-
-    st.markdown(
-        '<div class="section-title">'
-        'Intraoral Disease Classification'
-        '</div>',
-        unsafe_allow_html=True
-    )
-
-    st.markdown(
-        '<p class="small-muted">Upload an oral image to classify '
-        'it into one of six intraoral disease categories.</p>',
-        unsafe_allow_html=True
-    )
-
-    intraoral_model, intraoral_names, intraoral_error = (
-        load_intraoral_model()
-    )
-
-    if intraoral_error:
-        st.error(
-            "Intraoral model could not be loaded: "
-            + intraoral_error
-        )
-
-    left, right = st.columns([1, 1], gap="large")
-
-    with left:
-
-        st.markdown(
-            '<div class="upload-panel">',
-            unsafe_allow_html=True
-        )
-
-        st.subheader("Upload Image")
-
-        intraoral_file = st.file_uploader(
-            "Choose an intraoral image",
-            type=["jpg", "jpeg", "png"],
-            key="intraoral_upload"
-        )
-
-        intraoral_image = None
-
-        if intraoral_file:
-            intraoral_image = Image.open(
-                intraoral_file
-            ).convert("RGB")
-
-            st.image(
-                intraoral_image,
-                caption="Uploaded intraoral image",
-                use_container_width=True
-            )
-
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        intraoral_button = st.button(
-            "PREDICT INTRAORAL DISEASE",
-            disabled=(
-                intraoral_file is None
-                or intraoral_model is None
-            ),
-            key="intraoral_predict"
-        )
-
-    with right:
-
-        st.markdown(
-            '<div class="result-panel">',
-            unsafe_allow_html=True
-        )
-
-        st.subheader("Intraoral Screening Result")
-
-        if (
-            intraoral_button
-            and intraoral_image is not None
-            and intraoral_model is not None
-        ):
-
-            try:
-                predicted_class, confidence, probabilities = (
-                    predict_image(
-                        intraoral_image,
-                        intraoral_model,
-                        intraoral_names
-                    )
-                )
-
-                st.session_state.intraoral_prediction = {
-                    "class": predicted_class,
-                    "confidence": confidence,
-                    "probabilities": probabilities,
-                    "classes": intraoral_names
-                }
-
-            except Exception as e:
-                st.error(
-                    "Intraoral prediction failed: " + str(e)
-                )
-
-        if st.session_state.intraoral_prediction is not None:
-
-            result = st.session_state.intraoral_prediction
-
-            st.markdown(
-                f'<div class="disease-name">{result["class"]}</div>',
-                unsafe_allow_html=True
-            )
-
-            st.caption("Predicted intraoral disease category")
-
-            st.metric(
-                "Model confidence",
-                f'{result["confidence"]:.2f}%'
-            )
-
-            st.divider()
-
-            st.subheader("Class Probability Breakdown")
-
-            for name, probability in zip(
-                result["classes"],
-                result["probabilities"]
-            ):
-                st.write(
-                    f"**{name}** — {probability * 100:.2f}%"
-                )
-                st.progress(float(probability))
-
-            st.divider()
-
-            st.subheader("Referral Decision")
-
-            st.info(
-                "Referral assessment is not yet available for this "
-                "six-class model. Its disease prediction alone cannot "
-                "determine whether referral is necessary."
-            )
-
-        else:
-
-            st.markdown(
-                '<p class="small-muted">Your prediction will appear '
-                'here after uploading an image and selecting Predict.</p>',
-                unsafe_allow_html=True
-            )
-
-        st.markdown('</div>', unsafe_allow_html=True)
-
-    st.write("")
-
-    st.caption(
-        "Research prototype only. This result is not a medical diagnosis. "
-        "Consult a qualified dental professional for clinical evaluation."
     )
