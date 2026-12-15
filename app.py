@@ -159,6 +159,7 @@ hr {
 </style>
 """, unsafe_allow_html=True)
 
+
 # ---------------- MODEL LOADING ----------------
 
 @st.cache_resource
@@ -187,12 +188,15 @@ def load_model():
                 sorted(class_mapping.items(), key=lambda x: x[1])
             ]
             num_classes = len(class_names)
+
         else:
             weight = state_dict.get("classifier.1.weight")
+
             if weight is None:
                 raise ValueError("Cannot identify model output classes.")
 
             num_classes = weight.shape[0]
+
             class_names = (
                 ["Cancer", "Non-Cancer"]
                 if num_classes == 2
@@ -200,6 +204,7 @@ def load_model():
             )
 
         model = models.efficientnet_b0(weights=None)
+
         model.classifier[1] = nn.Linear(
             model.classifier[1].in_features,
             num_classes
@@ -282,6 +287,7 @@ if not st.session_state.screening_open:
     """, unsafe_allow_html=True)
 
     st.write("")
+
     left, right = st.columns([1, 3])
 
     with left:
@@ -343,7 +349,10 @@ else:
 
     with right:
 
-        st.markdown('<div class="result-panel">', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="result-panel">',
+            unsafe_allow_html=True
+        )
 
         st.subheader("Screening Result")
 
@@ -358,12 +367,7 @@ else:
                     "class": predicted_class,
                     "confidence": confidence,
                     "probabilities": probabilities,
-                    "classes": class_names,
-                    "referral": (
-                        "Referral (OPD/Suspected Cancer)"
-                        if predicted_class == "Cancer"
-                        else "Non Referral (Healthy/Benign)"
-                    )
+                    "classes": class_names
                 }
 
             except Exception as e:
@@ -383,9 +387,9 @@ else:
             st.subheader("Referral Decision")
 
             if result["class"] == "Cancer":
-                st.error(result["referral"])
+                st.error("Referral (OPD/Suspected Cancer)")
             else:
-                st.success(result["referral"])
+                st.success("Non Referral (Healthy/Benign)")
 
             # ---------------- MODEL CONFIDENCE ----------------
 
@@ -403,10 +407,14 @@ else:
             for name, probability in zip(
                 result["classes"], result["probabilities"]
             ):
-                st.write(f"**{name}** — {probability * 100:.2f}%")
+                st.write(
+                    f"**{name}** — {probability * 100:.2f}%"
+                )
+
                 st.progress(float(probability))
 
         else:
+
             st.markdown(
                 '<p class="small-muted">Your prediction will appear '
                 'here after uploading an image and selecting Predict.</p>',
@@ -422,3 +430,4 @@ else:
         "exclude, or treat oral disease. Consult a qualified dental "
         "professional for clinical evaluation."
     )
+
